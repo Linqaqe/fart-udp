@@ -97,10 +97,10 @@ Each cell shows **extra traffic / CPU milliseconds per delivered MB**. We measur
 
 This earlier test connected a Windows host on China Unicom in Shaanxi (200 Mbps upload) to a Linux host on China Telecom in Jiangsu (30 Mbps upload). The table shows measured loss before recovery in each direction. We have tested L7–L9 only in local simulations.
 
-| Single flow | Measured loss | Extra traffic | CPU ms/MB | Loaded echo P95 |
-|---|---:|---:|---:|---:|
-| Windows → Linux | 0.00% | 22.1% | 101.3 | 43.63 ms |
-| Linux → Windows | 1.41% | 64.3% | 153.5 | 26.75 ms |
+| Single flow | TCP goodput | Measured loss | Extra traffic | CPU ms/MB | Loaded echo P95 |
+|---|---:|---:|---:|---:|---:|
+| Windows → Linux | **165.90 Mbps** | 0.00% | 22.1% | 101.3 | 43.63 ms |
+| Linux → Windows | **29.72 Mbps** | 1.41% | 64.3% | 153.5 | 26.75 ms |
 
 This separate test used direct IPv4 UDP with AES-GCM. Each row gives the medians of three 10-second samples. CPU includes network I/O and encryption on both hosts.
 
