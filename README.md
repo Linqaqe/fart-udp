@@ -179,6 +179,6 @@ The default maximum budget is 1399 bytes. FEC supports inner packets up to 1364 
 
 ## License
 
-[MIT + No Capture (MITNC-1.1)](LICENSE) covers new original FART contributions by Lin Asama after `4cfcd6a`. This is a source-available license. Section 2 defines excluded parties and uses.
+FART has used [MIT + No Capture (MITNC-1.1)](LICENSE) as its project license since its first push to GitHub.
 
-The baseline and upstream code retain their [Apache-2.0 license](LICENSE-APACHE-2.0). See [NOTICE](NOTICE) for scope and attribution.
+See [NOTICE](NOTICE) for the license scope and attribution for code that remains under [Apache-2.0](LICENSE-APACHE-2.0).

@@ -179,6 +179,6 @@ K 是每组原包数，R 是校验包数，D 是交织深度。R/K 只表示满�
 
 ## 许可证
 
-自 `4cfcd6a` 之后，Lin Asama 为 FART 新增的原创内容采用 [MIT + No Capture（MITNC-1.1）](LICENSE)。本版本公开源码，许可第 2 条列明了受限制的主体和用途。
+FART 自首次发布到 GitHub 以来，一直采用 [MIT + No Capture（MITNC-1.1）](LICENSE) 作为项目许可。
 
-基线及上游代码保留 [Apache-2.0 许可](LICENSE-APACHE-2.0)。授权范围和署名见 [NOTICE](NOTICE)。
+部分代码保留 [Apache-2.0 许可](LICENSE-APACHE-2.0)。授权范围与署名详见 [NOTICE](NOTICE)。
