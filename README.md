@@ -95,7 +95,7 @@ Each cell shows **extra traffic / CPU milliseconds per delivered MB**. We measur
 
 ### Public IPv4 UDP test
 
-This earlier test connected a Windows host on China Unicom in Shaanxi (200 Mbps upload) to a Linux host on China Telecom in Jiangsu (30 Mbps upload). The table shows measured loss before recovery in each direction. We have tested L7–L9 only in local simulations.
+This earlier test connected a Windows host on a campus network in Shaanxi (China Unicom, 200 Mbps upload) to a Linux host on a residential broadband connection in Jiangsu (China Telecom, 30 Mbps upload). The table shows measured loss before recovery in each direction. We have tested L7–L9 only in local simulations.
 
 | Single flow | TCP goodput | Measured loss | Extra traffic | CPU ms/MB | Loaded echo P95 |
 |---|---:|---:|---:|---:|---:|
