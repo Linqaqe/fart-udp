@@ -1,4 +1,9 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND LicenseRef-MITNC-1.1
+// MIT + No Capture (MITNC-1.1) - Copyright (c) 2026 Lin Asama.
+// Applies only to original contributions by Lin Asama after 4cfcd6a.
+// Section 2 of LICENSE defines excluded parties and uses.
+// Keep the full license and attribution as required by Section 1.
+// See NOTICE for scope. The baseline remains under Apache-2.0.
 // Adapted for FART from Space. See NOTICE.
 #include "fart/DirectFec.hpp"
 
@@ -228,21 +233,32 @@ void DirectFec::Lane::recover(std::vector<Bytes>& restored)
 
 namespace {
 constexpr DirectFec::Plan profiles[] = {
-	{32,0,1}, {32,1,3}, {32,2,2}, {32,3,2}, {30,5,2}, {30,7,2}, {32,12,2}
+	{32,0,1}, {32,1,3}, {32,2,2}, {32,3,2}, {30,5,2}, {30,7,2},
+	{32,12,2}, {32,13,2}, {32,14,2}, {32,16,2}
 };
-// Inclusive loss ceilings in ppm, -1 skips a level. Columns use RTT <=36, <=50, <=100, >100 ms.
-constexpr int limits[7][4] = {
-	{100,50,0,0}, {3000,1000,500,100}, {15000,15000,3000,3000},
-	{20000,-1,10000,8000}, {50000,40000,40000,20000}, {-1,-1,-1,30000},
-	{1000000,1000000,1000000,1000000}
+constexpr int lastLevel = sizeof(profiles) / sizeof(profiles[0]) - 1;
+// Inclusive loss ceilings in ppm. -1 skips a level. Clamp longer paths to 200 ms.
+constexpr int limits[][5] = {
+	// <=36    <=50    <=100   <=150   <=200 ms
+	{   100,     50,      0,      0,      0},
+	{  3000,   1000,    500,    100,    100},
+	{ 15000,  15000,   3000,   3000,   3000},
+	{ 20000,     -1,  10000,   8000,   8000},
+	{ 50000,  40000,  40000,  20000,  20000},
+	{    -1,     -1,     -1,  30000,  30000},
+	{ 80000,  75000,  70000,  60000,  50000},
+	{120000, 110000, 100000,  85000,  75000},
+	{160000, 150000, 140000, 120000, 110000},
+	{200000, 200000, 200000, 200000, 200000}
 };
+static_assert(sizeof(limits) / sizeof(limits[0]) == lastLevel + 1);
 int column(int64_t ms)
-{ return ms <= 36 ? 0 : ms <= 50 ? 1 : ms <= 100 ? 2 : 3; }
+{ return ms <= 36 ? 0 : ms <= 50 ? 1 : ms <= 100 ? 2 : ms <= 150 ? 3 : 4; }
 }
 
 int DirectFec::level(Plan p)
 {
-	for (int i = 0; i < 7; ++i)
+	for (int i = 0; i <= lastLevel; ++i)
 		if (p.k == profiles[i].k && p.r == profiles[i].r && p.d == profiles[i].d)
 			return i;
 	return -1; // Legacy peer with a custom KRD plan.
@@ -250,12 +266,13 @@ int DirectFec::level(Plan p)
 
 int DirectFec::choose(int64_t rtt, uint64_t lost, uint64_t count)
 {
-	for (int i = 0; i < 6; ++i) {
-		const auto limit = limits[i][column(rtt)];
+	const auto col = column(rtt);
+	for (int i = 0; i < lastLevel; ++i) {
+		const auto limit = limits[i][col];
 		if (limit >= 0 && lost * 1000000 <= count * static_cast<uint64_t>(limit))
 			return i;
 	}
-	return 6;
+	return lastLevel;
 }
 
 void DirectFec::resetSelection()
@@ -289,7 +306,8 @@ void DirectFec::sample(int64_t now, int64_t rtt, uint32_t count, uint32_t lost)
 		}
 	}
 	const int current = level(_plan);
-	const int up = fast >= 200 ? choose(_minRtt, fastLost, fast) : current;
+	const int longLevel = slow >= 200 ? choose(_minRtt, slowLost, slow) : current;
+	const int up = fast >= 200 ? choose(_minRtt, fastLost, fast) : longLevel;
 	if (up > current) {
 		_lowerAt = -1;
 		if (_raise >= 0) {
@@ -301,7 +319,7 @@ void DirectFec::sample(int64_t now, int64_t rtt, uint32_t count, uint32_t lost)
 		return;
 	}
 	_raise = -1;
-	if (slow < 200 || choose(_minRtt, slowLost, slow) >= current || choose(_minRtt, fastLost, fast) >= current) {
+	if (longLevel >= current || choose(_minRtt, fastLost, fast) >= current) {
 		_lowerAt = -1;
 		return;
 	}

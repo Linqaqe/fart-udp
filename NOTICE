@@ -1,3 +1,15 @@
+Licensing scope
+
+Original FART contributions by Lin Asama after commit
+4cfcd6a8f724d26d918029a2a5fc007dd69db534, including the extended FEC
+profile selection, its tests and new documentation, are licensed under
+MIT + No Capture (MITNC-1.1). See LICENSE.
+
+The Apache-2.0 baseline at that commit and upstream material remain
+under Apache-2.0. See LICENSE-APACHE-2.0. The MITNC-1.1 restrictions
+apply only to the new contributions. Retain both licenses and this
+notice when distributing the combined work.
+
 FART - Forward-error-correcting Adaptive Reliable Transport
 Adapted from OwnMesh/Space 71761a4ffa3c9f0823d03dc615cf4f9f3e6d70e6.
 Changes include raw IP framing, independent packet budgeting, sequence tracking, API and tests.

@@ -1,4 +1,9 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0 AND LicenseRef-MITNC-1.1
+// MIT + No Capture (MITNC-1.1) - Copyright (c) 2026 Lin Asama.
+// Applies only to original contributions by Lin Asama after 4cfcd6a.
+// Section 2 of LICENSE defines excluded parties and uses.
+// Keep the full license and attribution as required by Section 1.
+// See NOTICE for scope. The baseline remains under Apache-2.0.
 // Adapted for FART from Space. See NOTICE.
 #include "fart/DirectFec.hpp"
 #include "fart/Protocol.hpp"
@@ -130,6 +135,50 @@ static void malformed()
 	assert(out == Packets({ data(3), data(4) }));
 }
 
+static void highLoss()
+{
+	assert(DirectFec::choose(36, 80, 1000) == 6);
+	assert(DirectFec::choose(37, 80, 1000) == 7);
+	assert(DirectFec::choose(50, 110, 1000) == 7);
+	assert(DirectFec::choose(51, 110, 1000) == 8);
+	assert(DirectFec::choose(100, 100, 1000) == 7);
+	assert(DirectFec::choose(101, 100, 1000) == 8);
+	assert(DirectFec::choose(150, 60, 1000) == 6);
+	assert(DirectFec::choose(151, 60, 1000) == 7);
+	assert(DirectFec::choose(200, 110, 1000) == 8);
+	assert(DirectFec::choose(200, 111, 1000) == 9);
+	assert(DirectFec::choose(200, 200, 1000) == 9);
+	assert(DirectFec::choose(201, 201, 1000) == 9);
+	DirectFec sparse;
+	for (int i = 0; i < 20; ++i)
+		sparse.sample(i * 100, 200, 10, 2);
+	assert(DirectFec::level(sparse.plan()) == 3);
+	sparse.sample(2000, 200, 10, 2);
+	assert(DirectFec::level(sparse.plan()) == 9);
+	for (unsigned loss : { 70u, 100u, 200u }) {
+		DirectFec rx;
+		rx.sample(0, 200, 1000, loss);
+		assert(DirectFec::level(rx.plan()) == 3);
+		rx.sample(100, 200, 1000, loss);
+		const auto plan = rx.plan();
+		assert(DirectFec::level(plan) == (loss == 70 ? 7 : loss == 100 ? 8 : 9));
+		assert(plan.r == (loss == 70 ? 13 : loss == 100 ? 14 : 16));
+		assert(plan.k == 32 && plan.d == 2 && DirectFec::valid(plan));
+		const auto packets = batch(plan);
+		Packets restored;
+		const unsigned missing = plan.r * plan.d;
+		for (unsigned i = missing; i < packets.size(); ++i)
+			rx.receive(packets[i], 0, restored);
+		std::sort(restored.begin(), restored.end());
+		assert(restored.size() == missing);
+		for (unsigned i = 0; i < missing; ++i)
+			assert(restored[i] == data(i + 1));
+		for (int i = 200; i <= 8000; i += 100)
+			rx.sample(i, 200, 1000, 0);
+		assert(DirectFec::level(rx.plan()) == DirectFec::level(plan) - 1);
+	}
+}
+
 static void selection()
 {
 	assert(DirectFec::choose(36, 1, 10000) == 0);
@@ -164,4 +213,5 @@ int main()
 	timeout();
 	malformed();
 	selection();
+	highLoss();
 }
