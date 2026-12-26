@@ -179,6 +179,4 @@ K 是每组原包数，R 是校验包数，D 是交织深度。R/K 只表示满�
 
 ## 许可证
 
-FART 自首次发布到 GitHub 以来，一直采用 [MIT + No Capture（MITNC-1.1）](LICENSE) 作为项目许可。
-
-部分代码保留 [Apache-2.0 许可](LICENSE-APACHE-2.0)。授权范围与署名详见 [NOTICE](NOTICE)。
+本项目采用 [MIT + No Capture（MITNC-1.1）](LICENSE) 许可证。

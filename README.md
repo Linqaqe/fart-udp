@@ -179,6 +179,4 @@ The default maximum budget is 1399 bytes. FEC supports inner packets up to 1364 
 
 ## License
 
-FART has used [MIT + No Capture (MITNC-1.1)](LICENSE) as its project license since its first push to GitHub.
-
-See [NOTICE](NOTICE) for the license scope and attribution for code that remains under [Apache-2.0](LICENSE-APACHE-2.0).
+This project uses the [MIT + No Capture (MITNC-1.1) license](LICENSE).
