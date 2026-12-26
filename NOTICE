@@ -1,0 +1,25 @@
+FART - Forward-error-correcting Adaptive Reliable Transport
+Adapted from OwnMesh/Space 71761a4ffa3c9f0823d03dc615cf4f9f3e6d70e6.
+Changes include raw IP framing, independent packet budgeting, sequence tracking, API and tests.
+The original project notice follows for attribution. References to its build and files concern the upstream project only.
+
+Space
+
+This product includes code derived from ZeroTier One, upstream commit
+be5baa76b905538158581ec639b1baa934b5d2b6, through the reviewed project
+baseline c7b4d20bdd5d23692c23a103316af0df546bb1e3.
+
+The imported source retains its original copyright and license notices.
+The applicable ZeroTier-owned source uses Apache License 2.0 following
+the upstream 2026-01-01 change date. See LICENSE.txt and the source headers.
+
+Space changes are recorded in source headers and docs/compliance/migration.json.
+Space renames the public API and core concepts, reorganizes source paths,
+adds CMake builds and tests, and removes the built-in official root list.
+Grid discovery requires explicitly supplied root configuration.
+Bundled and embedded code notices are in THIRD_PARTY_NOTICES.txt.
+Protocol constants and data layout are retained; former API symbol names
+are not provided as compatibility aliases.
+
+ZeroTier names in copyright and provenance statements identify the original
+authors and source; they do not identify this product as an official release.
