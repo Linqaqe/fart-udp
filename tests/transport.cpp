@@ -44,7 +44,7 @@ static void testRecoveryTimers()
 	check(receive(rx, second, 20).deliver.empty(), "later packet waits");
 	check(rx.deadline() == 21, "fast NACK is the first deadline");
 	check(rx.tick(20, 40).send.empty() && rx.tick(21, 40).send.size() == 1, "fast NACK after reorder tolerance");
-	check(rx.tick(74, 40).deliver.empty() && rx.tick(75, 40).deliver.size() == 1, "bounded waiting even when first NACK is lost");
+	check(rx.tick(75, 40).deliver.empty(), "keep waiting when first NACK is lost");
 	rx.tick(120, 40);	// periodic feedback
 	auto retry = rx.tick(121, 40);
 	check(retry.send.size() == 1, "periodic retry for unresolved gap");
@@ -54,7 +54,7 @@ static void testRecoveryTimers()
 	check(repair.send.size() == 1 && receive(tx, retry.send[0], 142).send.empty(), "suppress repeated repair within one RTT");
 	if (repair.send.empty())
 		return;
-	check(receive(rx, repair.send[0], 161).deliver.size() == 1, "late repair delivered after the wait expires");
+	check(receive(rx, repair.send[0], 161).deliver == std::vector<Bytes>{frame, frame}, "second NACK repairs the gap before release");
 	auto stats = rx.tick(220, 40);
 	check(stats.send.size() == 1 && stats.send[0].size() == 39 && getU32(stats.send[0].data() + 14) == 2 && getU32(stats.send[0].data() + 18) == 1, "repairs do not hide raw loss in the report");
 	check(receive(rx, first, 221).deliver.empty(), "late original after repair suppressed");
@@ -86,14 +86,15 @@ static void testSharedRecovery()
 	Transport::Output arq;
 	narrow.enqueue(frame.data(), frame.size(), 0, arq);
 	check(arq.send.size() == 1 && arq.send.front()[1] == 1, "when parity would exceed MTU, keep ARQ");
-	for (int64_t rtt : { 4, 80, 200 }) {
+	const struct { int64_t rtt, wait; } cases[] = {{4, 129}, {80, 205}, {200, 420}, {450, 650}};
+	for (auto [rtt, wait] : cases) {
 		Transport tx, rx;
 		Transport::Output batch;
 		tx.enqueue(frame.data(), frame.size(), 0, batch);
 		tx.enqueue(frame.data(), frame.size(), 1, batch);
 		const auto& late = batch.send.back();
 		rx.receive(late.data(), late.size(), 10, rtt);
-		const auto until = 10 + std::max<int64_t>(20, rtt * 5 / 4 + 5);
+		const auto until = 10 + wait;
 		check(rx.tick(until - 1, rtt).deliver.empty() && rx.tick(until, rtt).deliver.size() == 1, "reorder wait tracks measured RTT");
 	}
 }

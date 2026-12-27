@@ -141,6 +141,13 @@ int main()
 		bbr.echo(i * 40 + 36, i * 40, i * 40 + 18, i * 1000000);
 	}
 	check(bbr.stats().rateMbps == 200, "delivery model reaches cruise");
+	check(bbr.stats().windowBytes == 2250000, "2.5 BDP at 200 Mbps and 36 ms");
+	{
+		auto busy = bbr;
+		busy.mark(11000);
+		busy.echo(11050, 11000, 11025, 8100000);
+		check(busy.stats().windowBytes == 2250000, "expired minimum never shrinks a busy window");
+	}
 	bbr.mark(360);
 	bbr.echo(420, 360, 402, 8500000);
 	check(bbr.stats().rateMbps >= 180, "one spike cannot trigger drain");
@@ -178,6 +185,30 @@ int main()
 	bbr.mark(60);
 	bbr.echo(96, 60, 78, 125100);
 	check(bbr.stats().rateMbps == 200, "startup train and sparse ACKs");
+	DirectPacer idle;
+	idle.mark(10);
+	idle.echo(46, 10, 28, 0);
+	idle.charge(1000000);
+	idle.mark(50);
+	idle.echo(86, 50, 68, 1000000);
+	idle.mark(11000);
+	idle.echo(11050, 11000, 11025, 1000100);
+	check(idle.stats().windowBytes == 3125000, "refresh expired minimum on an idle path");
+	DirectPacer low;
+	low.mark(1);
+	low.charge(500000);
+	low.mark(41);
+	low.echo(36, 1, 18, 0);
+	low.echo(76, 41, 58, 500000);
+	check(low.stats().windowBytes == 2097152, "2 MiB floor at 100 Mbps and 35 ms");
+	low.charge(2097152);
+	low.enqueue("bulk", Bytes(1280), 79);
+	low.mark(80);
+	std::string key;
+	Bytes bytes;
+	check(!low.next(81, key, bytes), "window blocks at the floor");
+	low.echo(115, 80, 97, 950000);
+	check(low.next(115, key, bytes), "feedback opens window");
 	pacing();
 	bounds();
 	fairness();

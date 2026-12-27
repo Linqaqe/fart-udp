@@ -14,6 +14,7 @@ namespace fart {
 /** One per authenticated Session. The receiver recommends a plan for the remote sender. */
 class DirectFec {
   public:
+	static constexpr unsigned MaxK = 64, MaxR = MaxK / 2;
 	using Bytes = std::vector<uint8_t>;
 	struct Plan {
 		uint8_t k = 32, r = 3, d = 2;
@@ -33,7 +34,7 @@ class DirectFec {
 
   private:
 	struct Lane {
-		std::array<Bytes, 48> shards;
+		std::array<Bytes, MaxK + MaxR> shards;
 		int64_t expires = 0;
 		std::size_t width = 0;
 		unsigned k = 0, r = 0, received = 0;
@@ -54,7 +55,7 @@ class DirectFec {
 	std::map<uint64_t, Lane> _lanes;
 	std::deque<uint64_t> _age;
 	std::deque<Sample> _samples;
-	int64_t _minRtt = -1, _lowerAt = -1;
+	int64_t _minRtt = -1, _lowerAt = -1, _cleanAt = -1, _lastDownAt = -1;
 	int _raise = -1;
 };
 

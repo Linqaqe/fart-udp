@@ -35,8 +35,9 @@ struct Field {
 			}
 		}
 	}
-	uint8_t coefficient(unsigned row, unsigned col) const
-	{ return inv[(32 + row) ^ col]; }
+	// Keep the original coefficients for short lanes, including timed-out batches.
+	uint8_t coefficient(unsigned k, unsigned row, unsigned col) const
+	{ return inv[((k <= 32 ? 32u : DirectFec::MaxK) + row) ^ col]; }
 	void add(uint8_t* dest, const Bytes& src, uint8_t factor) const
 	{
 		const auto& table = mul[factor];
@@ -56,7 +57,7 @@ Bytes shard(const Bytes& data, std::size_t n)
 }	// namespace
 
 bool DirectFec::valid(Plan p)
-{ return p.k >= 4 && p.k <= 32 && p.r <= p.k / 2 && p.d >= 1 && p.d <= 4; }
+{ return p.k >= 4 && p.k <= MaxK && p.r <= p.k / 2 && p.d >= 1 && p.d <= 4; }
 
 void DirectFec::encode(Bytes& data, Plan plan, int64_t now, std::vector<Bytes>& parity)
 {
@@ -98,7 +99,7 @@ void DirectFec::finish(std::vector<Bytes>& parity)
 				const auto& sym = _parts[lane + i * _batch.d];
 				if (p.size() < HEADER + sym.size())
 					p.resize(HEADER + sym.size());
-				gf.add(p.data() + HEADER, sym, gf.coefficient(row, i));
+				gf.add(p.data() + HEADER, sym, gf.coefficient(k, row, i));
 			}
 			parity.push_back(std::move(p));
 		}
@@ -133,11 +134,11 @@ void DirectFec::receive(const Bytes& p, int64_t now, std::vector<Bytes>& restore
 	const std::size_t n = p.size() - (coded ? SUFFIX : HEADER);
 	const auto* meta = p.data() + (coded ? n : 2);
 	const uint32_t group = getU32(meta);
-	const unsigned index = coded ? meta[5] : 32 + meta[7];
+	const unsigned index = coded ? meta[5] : MaxK + meta[7];
 	if (! group || meta[4] >= 4 || n < MIN_DATA || n > MAX_DATA)
 		return;
 	// A 20 ms timeout may close a lane with only two or three originals.
-	if (coded ? index >= 32 : (meta[5] < 2 || meta[5] > 32 || meta[6] > meta[5] / 2 || meta[7] >= meta[6]))
+	if (coded ? index >= MaxK : (meta[5] < 2 || meta[5] > MaxK || meta[6] > meta[5] / 2 || meta[7] >= meta[6]))
 		return;
 	expire(now);
 	const uint64_t key = uint64_t(group) * 4 + meta[4];
@@ -162,7 +163,7 @@ void DirectFec::receive(const Bytes& p, int64_t now, std::vector<Bytes>& restore
 		if (g.k && (g.k != meta[5] || g.r != meta[6] || g.width != n))
 			return;
 		if (! g.k) {
-			for (unsigned i = 0; i < 32; ++i)
+			for (unsigned i = 0; i < MaxK; ++i)
 				if (g.shards[i].size() > n || (i >= meta[5] && ! g.shards[i].empty()))
 					return;
 			g.k = meta[5];
@@ -181,26 +182,26 @@ void DirectFec::receive(const Bytes& p, int64_t now, std::vector<Bytes>& restore
 
 void DirectFec::Lane::recover(std::vector<Bytes>& restored)
 {
-	unsigned missing[16], count = 0;
+	unsigned missing[MaxR], count = 0;
 	for (unsigned i = 0; i < k; ++i)
 		if (shards[i].empty())
 			missing[count++] = i;
 	if (! count)
 		return;
 	// Cancel known symbols. Only the missing columns need elimination.
-	uint8_t matrix[16][16];
-	Bytes* rhs[16];
+	uint8_t matrix[MaxR][MaxR];
+	Bytes* rhs[MaxR];
 	unsigned rows = 0;
 	for (unsigned i = 0; i < r && rows < count; ++i) {
-		auto& p = shards[32 + i];
+		auto& p = shards[MaxK + i];
 		if (p.empty())
 			continue;
 		rhs[rows] = &p;
 		for (unsigned j = 0; j < k; ++j)
 			if (! shards[j].empty())
-				gf.add(p.data(), shards[j], gf.coefficient(i, j));
+				gf.add(p.data(), shards[j], gf.coefficient(k, i, j));
 		for (unsigned j = 0; j < count; ++j)
-			matrix[rows][j] = gf.coefficient(i, missing[j]);
+			matrix[rows][j] = gf.coefficient(k, i, missing[j]);
 		++rows;
 	}
 	// Every square submatrix of a Cauchy matrix is nonsingular, including each leading minor.
@@ -233,32 +234,32 @@ void DirectFec::Lane::recover(std::vector<Bytes>& restored)
 
 namespace {
 constexpr DirectFec::Plan profiles[] = {
-	{32,0,1}, {32,1,3}, {32,2,2}, {32,3,2}, {30,5,2}, {30,7,2},
-	{32,12,2}, {32,13,2}, {32,14,2}, {32,16,2}
+	{32,0,1}, {32,1,3}, {32,2,2}, {32,3,2}, {48,7,3}, {48,9,4}, {32,12,2},
+	{32,13,2}, {32,14,2}, {32,16,2}
 };
-constexpr int lastLevel = sizeof(profiles) / sizeof(profiles[0]) - 1;
-// Inclusive loss ceilings in ppm. -1 skips a level. Clamp longer paths to 200 ms.
+// Inclusive ppm ceilings by minimum RTT (20, 50, 100, 150, 200+ ms).
+// Exactly 3% starts the 3-5% band.
+// A negative entry skips a profile. L9 covers all remaining loss rates.
 constexpr int limits[][5] = {
-	// <=36    <=50    <=100   <=150   <=200 ms
-	{   100,     50,      0,      0,      0},
-	{  3000,   1000,    500,    100,    100},
-	{ 15000,  15000,   3000,   3000,   3000},
-	{ 20000,     -1,  10000,   8000,   8000},
-	{ 50000,  40000,  40000,  20000,  20000},
-	{    -1,     -1,     -1,  30000,  30000},
-	{ 80000,  75000,  70000,  60000,  50000},
-	{120000, 110000, 100000,  85000,  75000},
-	{160000, 150000, 140000, 120000, 110000},
-	{200000, 200000, 200000, 200000, 200000}
+	{100,     100,    100,    100,    100},
+	{5000,   5000,     -1,     -1,     -1},
+	{10000, 10000,   5000,   5000,     -1},
+	{30000,    -1,  10000,  10000,   5000},
+	{-1,    30000,     -1,     -1,  10000},
+	{50000, 50000,  30000,     -1,     -1},
+	{100000,   -1,  50000,  30000,  30000},
+	{150000,100000,    -1,  50000,  50000},
+	{200000,150000,100000, 100000,     -1}
 };
-static_assert(sizeof(limits) / sizeof(limits[0]) == lastLevel + 1);
+constexpr int highest = sizeof(limits) / sizeof(limits[0]);
+static_assert(highest + 1 == sizeof(profiles) / sizeof(profiles[0]));
 int column(int64_t ms)
-{ return ms <= 36 ? 0 : ms <= 50 ? 1 : ms <= 100 ? 2 : ms <= 150 ? 3 : 4; }
+{ return ms <= 20 ? 0 : ms <= 50 ? 1 : ms <= 100 ? 2 : ms <= 150 ? 3 : 4; }
 }
 
 int DirectFec::level(Plan p)
 {
-	for (int i = 0; i <= lastLevel; ++i)
+	for (int i = 0; i <= highest; ++i)
 		if (p.k == profiles[i].k && p.r == profiles[i].r && p.d == profiles[i].d)
 			return i;
 	return -1; // Legacy peer with a custom KRD plan.
@@ -266,26 +267,26 @@ int DirectFec::level(Plan p)
 
 int DirectFec::choose(int64_t rtt, uint64_t lost, uint64_t count)
 {
-	const auto col = column(rtt);
-	for (int i = 0; i < lastLevel; ++i) {
-		const auto limit = limits[i][col];
-		if (limit >= 0 && lost * 1000000 <= count * static_cast<uint64_t>(limit))
+	for (int i = 0; i < highest; ++i) {
+		const auto limit = limits[i][column(rtt)];
+		if (limit >= 0 && (limit == 30000 ? lost * 100 < count * 3 :
+			lost * 1000000 <= count * static_cast<uint64_t>(limit)))
 			return i;
 	}
-	return lastLevel;
+	return highest;
 }
 
 void DirectFec::resetSelection()
 {
 	_samples.clear();
 	_plan = {};
-	_minRtt = _lowerAt = _raise = -1;
+	_minRtt = _lowerAt = _cleanAt = _lastDownAt = _raise = -1;
 }
 
 void DirectFec::sample(int64_t now, int64_t rtt, uint32_t count, uint32_t lost)
 {
 	if (count == 0 || rtt < 0 || lost > count || (!_samples.empty() && now - _samples.back().at > 250)) {
-		_lowerAt = _raise = -1;
+		_lowerAt = _cleanAt = _raise = -1;
 		if (!count || rtt < 0 || lost > count)
 			return;
 	}
@@ -293,21 +294,27 @@ void DirectFec::sample(int64_t now, int64_t rtt, uint32_t count, uint32_t lost)
 		_samples.pop_front();
 	_samples.push_back({now, rtt, count, lost});
 	_minRtt = rtt;
-	uint64_t fast = 0, slow = 0, fastLost = 0, slowLost = 0;
+	if (lost)
+		_cleanAt = -1;
+	else if (_cleanAt < 0)
+		_cleanAt = now;
+	uint64_t fast = 0, slow = 0, fastLost = 0, slowLost = 0, recent = 0;
 	for (const auto& s : _samples) {
 		_minRtt = std::min(_minRtt, s.rtt);
-		if (now - s.at < 5000) {
-			slow += s.count;
-			slowLost += s.lost;
-		}
+		slow += s.count;
+		slowLost += s.lost;
+		if (now - s.at < 5000)
+			recent += s.count;
 		if (now - s.at < 500) {
 			fast += s.count;
 			fastLost += s.lost;
 		}
 	}
 	const int current = level(_plan);
-	const int longLevel = slow >= 200 ? choose(_minRtt, slowLost, slow) : current;
-	const int up = fast >= 200 ? choose(_minRtt, fastLost, fast) : longLevel;
+	const auto slowTarget = slow < 200 ? current : choose(_minRtt, slowLost, slow);
+	// A full clean interval supersedes older losses, including on sparse paths.
+	const bool clean = _cleanAt >= 0 && now - _cleanAt >= 5000 && recent >= 200;
+	const auto up = fast >= 200 ? choose(_minRtt, fastLost, fast) : (clean ? 0 : slowTarget);
 	if (up > current) {
 		_lowerAt = -1;
 		if (_raise >= 0) {
@@ -319,18 +326,26 @@ void DirectFec::sample(int64_t now, int64_t rtt, uint32_t count, uint32_t lost)
 		return;
 	}
 	_raise = -1;
-	if (longLevel >= current || choose(_minRtt, fastLost, fast) >= current) {
+	int next = current - 1;
+	while (next > 0 && limits[next][column(_minRtt)] < 0)
+		--next;
+	if (current > 0 && clean) {
+		if (_lastDownAt < 0 || now - _lastDownAt >= 5000) {
+			_plan = profiles[next];
+			_lastDownAt = _lowerAt = now;
+		}
+		return;
+	}
+	if (current <= 0 || slowTarget >= current || up >= current ||
+		slowLost * 1000000 > slow * static_cast<uint64_t>(limits[next][column(_minRtt)]) * 4 / 5) {
 		_lowerAt = -1;
 		return;
 	}
 	if (_lowerAt < 0)
 		_lowerAt = now;
-	if (now - _lowerAt >= 5000) {
-		int next = current - 1;
-		while (next > 0 && limits[next][column(_minRtt)] < 0)
-			--next;
+	if (now - _lowerAt >= 15000) {
 		_plan = profiles[next];
-		_lowerAt = now;
+		_lastDownAt = _lowerAt = now;
 	}
 }
 }	// namespace fart

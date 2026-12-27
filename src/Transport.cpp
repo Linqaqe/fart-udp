@@ -35,6 +35,9 @@ std::string flowKey(const uint8_t* frame, std::size_t len)
 	return key;
 }
 
+int64_t retryInterval(int64_t rtt)
+{ return std::max<int64_t>(100, rtt); }
+
 int64_t ttl(int64_t rtt)
 { return std::min<int64_t>(650, 220 + rtt); }
 }	// namespace
@@ -221,7 +224,9 @@ void Transport::accept(const uint8_t* body, std::size_t len, int64_t now, int64_
 	_gaps.erase(seq);
 	Bytes frame(body + HEADER, body + len);
 	if (prev && _delivered.check(prev) && _waiting.size() < MAX_WAITING && ! _waiting.count(prev)) {
-		const auto at = now + std::max<int64_t>(20, rtt * 5 / 4 + 5);
+		// Leave time for a second NACK and its reply before releasing a gap.
+		const auto slack = std::max<int64_t>(25, rtt / 4);
+		const auto at = now + std::min(ttl(rtt), retryInterval(rtt) + rtt + slack);
 		_waiting.emplace(prev, Waiting { seq, at, std::move(frame) });
 		_waitAt = std::min(_waitAt, at);
 	}
@@ -373,7 +378,7 @@ Transport::Output Transport::tick(int64_t now, int64_t pathRtt)
 				req = { VERSION_ID, NACK };
 			req.resize(req.size() + 8);
 			putU64(req.data() + req.size() - 8, it->first);
-			gap.requestAt = now + std::max<int64_t>(100, rtt);
+			gap.requestAt = now + retryInterval(rtt);
 		}
 		++it;
 	}

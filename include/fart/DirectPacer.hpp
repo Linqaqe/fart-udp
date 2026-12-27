@@ -76,13 +76,13 @@ class DirectPacer {
 		Sample base, last;
 		std::array<double, 10> peaks{};
 		unsigned rounds = 0, phase = 0, flat = 0;
-		int64_t minRtt = 0, minAt = 0, phaseAt = 0, lastEcho = -1, probeEnd = 0;
+		int64_t minRtt = 0, minAt = 0, phaseAt = 0, lastEcho = -1;
 		double bw = 0, full = 0, rate = RATE_MBPS, drain = 0;
 		uint64_t sent = 0, window = 0;
 		double delivery = 0;
 		int64_t roundRtt = 0;
 		bool pressure = false;
-		enum State { Startup, Drain, Cruise, ProbeRTT } state = Startup;
+		enum State { Startup, Drain, Cruise } state = Startup;
 	} _b;
 	void updateDrain(int64_t now, int64_t rtt, double sample, bool active);
 };

@@ -121,7 +121,7 @@ static void malformed()
 	for (std::size_t n = 0; n < 28; ++n)
 		rx.receive(Bytes(packets[4].begin(), packets[4].begin() + n), 0, out);
 	auto bad = packets[0];
-	bad.back() = 32;
+	bad.back() = DirectFec::MaxK;
 	rx.receive(bad, 0, out);
 	assert(rx.deadline() == INT64_MAX && out.empty());
 	rx.receive(packets[0], 1, out);
@@ -137,32 +137,14 @@ static void malformed()
 
 static void highLoss()
 {
-	assert(DirectFec::choose(36, 80, 1000) == 6);
-	assert(DirectFec::choose(37, 80, 1000) == 7);
-	assert(DirectFec::choose(50, 110, 1000) == 7);
-	assert(DirectFec::choose(51, 110, 1000) == 8);
-	assert(DirectFec::choose(100, 100, 1000) == 7);
-	assert(DirectFec::choose(101, 100, 1000) == 8);
-	assert(DirectFec::choose(150, 60, 1000) == 6);
-	assert(DirectFec::choose(151, 60, 1000) == 7);
-	assert(DirectFec::choose(200, 110, 1000) == 8);
-	assert(DirectFec::choose(200, 111, 1000) == 9);
-	assert(DirectFec::choose(200, 200, 1000) == 9);
-	assert(DirectFec::choose(201, 201, 1000) == 9);
-	DirectFec sparse;
-	for (int i = 0; i < 20; ++i)
-		sparse.sample(i * 100, 200, 10, 2);
-	assert(DirectFec::level(sparse.plan()) == 3);
-	sparse.sample(2000, 200, 10, 2);
-	assert(DirectFec::level(sparse.plan()) == 9);
-	for (unsigned loss : { 70u, 100u, 200u }) {
+	for (unsigned loss : { 120u, 160u, 201u }) {
 		DirectFec rx;
-		rx.sample(0, 200, 1000, loss);
+		rx.sample(0, 20, 1000, loss);
 		assert(DirectFec::level(rx.plan()) == 3);
-		rx.sample(100, 200, 1000, loss);
+		rx.sample(100, 20, 1000, loss);
 		const auto plan = rx.plan();
-		assert(DirectFec::level(plan) == (loss == 70 ? 7 : loss == 100 ? 8 : 9));
-		assert(plan.r == (loss == 70 ? 13 : loss == 100 ? 14 : 16));
+		assert(DirectFec::level(plan) == (loss == 120 ? 7 : loss == 160 ? 8 : 9));
+		assert(plan.r == (loss == 120 ? 13 : loss == 160 ? 14 : 16));
 		assert(plan.k == 32 && plan.d == 2 && DirectFec::valid(plan));
 		const auto packets = batch(plan);
 		Packets restored;
@@ -174,18 +156,31 @@ static void highLoss()
 		for (unsigned i = 0; i < missing; ++i)
 			assert(restored[i] == data(i + 1));
 		for (int i = 200; i <= 8000; i += 100)
-			rx.sample(i, 200, 1000, 0);
+			rx.sample(i, 20, 1000, 0);
 		assert(DirectFec::level(rx.plan()) == DirectFec::level(plan) - 1);
 	}
 }
 
 static void selection()
 {
-	assert(DirectFec::choose(36, 1, 10000) == 0);
-	assert(DirectFec::choose(37, 1, 10000) == 1);
-	assert(DirectFec::choose(50, 16, 1000) == 4);
-	assert(DirectFec::choose(100, 1, 100) == 3);
-	assert(DirectFec::choose(101, 3, 100) == 5);
+	const int rtt[] = { 20, 50, 100, 150, 200 };
+	const int ppm[] = { 100, 5000, 10000, 29999, 30000, 50000, 100000, 150000, 200000 };
+	const char* expected[] = { "00000", "11223", "22334", "34566", "55677", "55677", "67889", "78999", "89999" };
+	for (int row = 0; row < 9; ++row)
+		for (int col = 0; col < 5; ++col)
+			assert(DirectFec::choose(rtt[col], ppm[row], 1000000) == expected[row][col] - '0');
+	assert(DirectFec::choose(21, 2, 100) == 4);
+	assert(DirectFec::choose(51, 3, 100) == 6);
+	assert(DirectFec::choose(101, 3, 100) == 7);
+	assert(DirectFec::choose(151, 6, 100) == 9);
+	assert(DirectFec::choose(250, 21, 100) == 9);
+	DirectFec sparse;
+	for (int n = 0; n < 20; ++n)
+		sparse.sample(n * 100, 200, 10, 2);
+	assert(DirectFec::level(sparse.plan()) == 3);
+	sparse.sample(2000, 200, 10, 2);
+	assert(DirectFec::level(sparse.plan()) == 9);
+	assert(batch(sparse.plan()).size() == 96);
 	DirectFec rx;
 	auto current = [&] { return DirectFec::level(rx.plan()); };
 	assert(current() == 3);
@@ -195,20 +190,85 @@ static void selection()
 	rx.sample(1000, 36, 1000, 60);
 	assert(current() == 3);
 	rx.sample(1100, 36, 1000, 60);
-	assert(current() == 6);
+	assert(current() == 7);
 	for (int i = 1200; i <= 6100; i += 100)
 		rx.sample(i, 36, 1000, 0);
-	assert(current() == 6);
+	assert(current() == 7);
 	rx.sample(6200, 36, 1000, 0);
-	assert(current() == 4);
+	assert(current() == 5);
+	assert(rx.plan().k == 48 && rx.plan().r == 9 && rx.plan().d == 4);
 	rx.sample(30000, 150, 1000, 0);
-	assert(current() == 4 && rx.selectionRtt() == 150);
+	assert(current() == 5 && rx.selectionRtt() == 150);
 	rx.resetSelection();
 	assert(current() == 3 && rx.selectionRtt() < 0);
+	for (int i = 0; i <= 150; ++i) {
+		rx.sample(i * 100, 35, 4, 0);
+		assert(current() == 3 - i / 50);
+	}
+	rx.resetSelection();
+	for (int i = 0; i <= 60; ++i)
+		rx.sample(i * 100, 35, 3, 0);
+	assert(current() == 3); // Fewer than 200 originals in five seconds.
+	rx.resetSelection();
+	for (int i = 0; i <= 100; ++i)
+		rx.sample(i * 100, 35, 1000, i == 50 ? 1 : 0);
+	assert(current() == 3);
+	rx.sample(10100, 35, 1000, 0);
+	assert(current() == 2);
+	for (int i = 105; i <= 154; ++i)
+		rx.sample(i * 100, 35, 1000, 0);
+	assert(current() == 2); // A feedback gap restarts the clean interval.
+	rx.resetSelection();
+	rx.sample(0, 35, 10000, 300);
+	rx.sample(100, 35, 10000, 300);
+	for (int i = 2; i < 202; ++i)
+		rx.sample(i * 100, 35, 10000, 250);
+	assert(current() == 5);
+	for (int i = 202; i < 451; ++i)
+		rx.sample(i * 100, 35, 10000, 240);
+	assert(current() == 5);
+	rx.sample(45100, 35, 10000, 240);
+	assert(current() == 4);
+	assert(rx.plan().k == 48 && rx.plan().r == 7 && rx.plan().d == 3);
+}
+
+static void extended()
+{
+	assert(! DirectFec::valid({ 65, 1, 1 }) && ! DirectFec::valid({ 64, 33, 4 }));
+	for (auto p : std::vector<DirectFec::Plan> { { 48, 7, 3 }, { 48, 9, 4 }, { 64, 32, 4 } }) {
+		auto packets = batch(p);
+		for (unsigned start : { 0u, unsigned((p.k - p.r) * p.d) }) {
+			DirectFec rx;
+			Packets out;
+			for (std::size_t i = packets.size(); i--;)
+				if (i < start || i >= start + p.r * p.d)
+					rx.receive(packets[i], 0, out);
+			std::sort(out.begin(), out.end());
+			assert(out.size() == unsigned(p.r * p.d));
+			for (unsigned i = 0; i < out.size(); ++i)
+				assert(out[i] == data(start + i + 1));
+		}
+	}
+	for (unsigned n : { 32u, 33u, 63u }) {
+		DirectFec tx, rx;
+		Packets parity, out;
+		for (unsigned i = 1; i <= n; ++i) {
+			auto b = data(i);
+			tx.encode(b, { 64, 12, 1 }, 0, parity);
+			if (i != n)
+				rx.receive(b, 0, out);
+		}
+		assert(parity.empty());
+		tx.flush(20, parity);
+		for (const auto& b : parity)
+			rx.receive(b, 20, out);
+		assert(out == Packets({ data(n) }));
+	}
 }
 
 int main()
 {
+	extended();
 	erasures();
 	timeout();
 	malformed();

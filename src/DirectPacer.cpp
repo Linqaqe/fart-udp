@@ -99,7 +99,7 @@ void DirectPacer::echo(int64_t now, int64_t tx, int64_t rx, uint64_t delivered)
 		const bool busy = sentRate >= .95 * b.bw && (_queued || rtt > b.minRtt + 5);
 		b.base = m;
 		updateDrain(now, rtt, sample, active);
-		if (sample > 0 && b.state != Model::ProbeRTT && (train || busy || sample >= b.bw)) {
+		if (sample > 0 && (train || busy || sample >= b.bw)) {
 			b.peaks[b.rounds++ % b.peaks.size()] = sample;
 			b.bw = *std::max_element(b.peaks.begin(), b.peaks.end());
 			if (train) {
@@ -120,23 +120,10 @@ void DirectPacer::echo(int64_t now, int64_t tx, int64_t rx, uint64_t delivered)
 	}
 	if (!b.bw)
 		return;
-	if (now - b.minAt >= 10000 && b.state != Model::ProbeRTT) {
-		b.state = Model::ProbeRTT;
-		b.pressure = false;
-		b.drain = 0;
-		b.probeEnd = now + std::max<int64_t>(200, b.minRtt);
-	}
-	if (b.state == Model::ProbeRTT) {
-		if (now < b.probeEnd) {
-			b.window = 16 * MAX_PACKET;
-			b.rate = std::max(4., b.bw);
-			return;
-		}
+	// Refresh an expired minimum passively, without interrupting bulk transfers.
+	if (now - b.minAt >= 10000 && !_queued && b.sent - b.last.sent <= b.bw * 125 * b.minRtt) {
 		b.minRtt = rtt;
 		b.minAt = now;
-		b.state = Model::Cruise;
-		b.phaseAt = now;
-		b.phase = 2;
 	}
 	if (b.state == Model::Drain && !b.drain && now > b.phaseAt && (rtt <= b.minRtt + 2 || now - b.phaseAt > 4 * b.minRtt)) {
 		b.state = Model::Cruise;
@@ -154,9 +141,9 @@ void DirectPacer::echo(int64_t now, int64_t tx, int64_t rx, uint64_t delivered)
 	if (b.state == Model::Drain)
 		rate = b.drain ? b.drain : b.bw / 2.885;
 	b.rate = std::clamp(rate, 4., 500.);
-	b.window = std::max<uint64_t>(65536, static_cast<uint64_t>(b.bw * 125 * (1.25 * b.minRtt + 15)));
-	if (b.state == Model::Startup)
-		b.window = std::max<uint64_t>(1048576, b.window);
+	// Keep room for delivery feedback and repairs.
+	const auto bdpBytes = b.bw * 125 * b.minRtt;
+	b.window = std::max<uint64_t>(2 * 1024 * 1024, static_cast<uint64_t>(2.5 * bdpBytes));
 }
 
 DirectPacer::Stats DirectPacer::stats() const
@@ -168,7 +155,7 @@ DirectPacer::Stats DirectPacer::stats() const
 	s.pacingGain = _b.bw ? _b.rate / _b.bw : 0;
 	s.inflightBytes = _b.sent - _b.last.sent;
 	s.windowBytes = _b.window;
-	constexpr const char* states[] = {"bbr-startup", "bbr-drain", "bbr-probe-bw", "bbr-probe-rtt"};
+	constexpr const char* states[] = {"bbr-startup", "bbr-drain", "bbr-probe-bw"};
 	s.lastAdjustment = states[_b.state];
 	s.queuedFrames = _queued;
 	s.extraPackets = _extra.size();

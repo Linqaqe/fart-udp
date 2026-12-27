@@ -8,7 +8,7 @@ English · [简体中文](README.zh-CN.md)
 
 FART is an experimental C++17 library for UDP tunnels. It helps **a single TCP connection sustain throughput on lossy links**. FART takes raw IP packets and handles loss recovery, retransmission and pacing. Your application handles UDP sockets, encryption and authentication.
 
-On a simulated 200 Mbps link with 60 ms RTT and 1% random loss, a single TCP flow delivered 1.52 Mbps with direct encapsulation and **150.73 Mbps** with FART. For every 1 GB delivered to the application, the two endpoints sent about 1.37 GB in total, including headers, ACKs, parity and retries.
+In an earlier benchmark on a simulated 200 Mbps link with 60 ms RTT and 1% random loss, a single TCP flow delivered 1.52 Mbps with direct encapsulation and **150.73 Mbps** with FART. For every 1 GB delivered to the application, the two endpoints sent about 1.37 GB in total, including headers, ACKs, parity and retries.
 
 [Quick start](#quick-start) · [Performance](#single-flow-performance) · [Integration](#integration) · [FEC profiles](#adaptive-fec-profiles) · [MTU](#mtu-and-packet-sizes)
 
@@ -40,7 +40,7 @@ Include `<fart/Transport.hpp>`. The [paired endpoint tests](tests/transport.cpp)
 
 ## Single-flow performance
 
-Tables show **TCP payload received over one connection in Mbps**. The simulated link carries 200 Mbps each way with a 1280-byte inner MTU. Column headings give independent random loss on forward datagrams. No loss was injected on the return path. TCP over UDP headers consume some of the link capacity.
+These benchmarks predate RS48. Tables show **TCP payload received over one connection in Mbps**. The simulated link carries 200 Mbps each way with a 1280-byte inner MTU. Column headings give independent random loss on forward datagrams. No loss was injected on the return path. TCP over UDP headers consume some of the link capacity.
 
 **FART**
 
@@ -117,24 +117,24 @@ Create one `fart::Transport` per authenticated peer session. Serialize calls and
 
 ## Adaptive FEC profiles
 
-Each receiver recommends a profile independently. Pick the column using the lowest RTT over the last 10 seconds. Read down to the first row whose limit covers the **loss rate before recovery**. Limits are inclusive. Skip rows marked —.
+Each receiver recommends a profile independently. Pick the column using the lowest RTT over the last 10 seconds. Read down to the first row whose limit covers the **loss rate before recovery**. Limits are inclusive unless marked <. Skip rows marked —.
 
-| Profile | RTT ≤ 36 ms | 36 < RTT ≤ 50 ms | 50 < RTT ≤ 100 ms | 100 < RTT ≤ 150 ms | 150 < RTT ≤ 200 ms |
+| Profile | RTT ≤ 20 ms | 20 < RTT ≤ 50 ms | 50 < RTT ≤ 100 ms | 100 < RTT ≤ 150 ms | 150 < RTT ≤ 200 ms |
 |---|---:|---:|---:|---:|---:|
-| L0 | 0.01% | 0.005% | 0% | 0% | 0% |
-| L1 | 0.3% | 0.1% | 0.05% | 0.01% | 0.01% |
-| L2 | 1.5% | 1.5% | 0.3% | 0.3% | 0.3% |
-| L3 | 2% | — | 1% | 0.8% | 0.8% |
-| L4 | 5% | 4% | 4% | 2% | 2% |
-| L5 | — | — | — | 3% | 3% |
-| L6 | 8% | 7.5% | 7% | 6% | 5% |
-| L7 | 12% | 11% | 10% | 8.5% | 7.5% |
-| L8 | 16% | 15% | 14% | 12% | 11% |
-| L9 | 20% | 20% | 20% | 20% | 20% |
+| L0 | 0.01% | 0.01% | 0.01% | 0.01% | 0.01% |
+| L1 | 0.5% | 0.5% | — | — | — |
+| L2 | 1% | 1% | 0.5% | 0.5% | — |
+| L3 | <3% | — | 1% | 1% | 0.5% |
+| L4 | — | <3% | — | — | 1% |
+| L5 | 5% | 5% | <3% | — | — |
+| L6 | 10% | — | 5% | <3% | <3% |
+| L7 | 15% | 10% | — | 5% | 5% |
+| L8 | 20% | 15% | 10% | 10% | — |
+| L9 | Other | Other | Other | Other | Other |
 
 L7–L9 are experimental high-loss profiles. Paths above 200 ms use the last column. Above 20% loss, the matrix still recommends L9. The 20% threshold does not guarantee recovery.
 
-At 200 ms RTT, the matrix recommends L7 at 7% loss, L8 at 10% and L9 above 11%. The sampling and switching rules below determine when the sender changes profiles.
+At 35 ms RTT, 2% loss selects L4 and 3–5% selects L5. Upgrade both peers together for RS48. Older versions reject feedback with K above 32.
 
 <details>
 <summary>Profile parameters and switching rules</summary>
@@ -147,16 +147,16 @@ K is the number of originals per group, R the number of parity packets and D the
 | L1 | 32 | 1 | 3 | 3.125% |
 | L2 | 32 | 2 | 2 | 6.25% |
 | L3 | 32 | 3 | 2 | 9.375% |
-| L4 | 30 | 5 | 2 | 16.67% |
-| L5 | 30 | 7 | 2 | 23.33% |
+| L4 | 48 | 7 | 3 | 14.58% |
+| L5 | 48 | 9 | 4 | 18.75% |
 | L6 | 32 | 12 | 2 | 37.5% |
 | L7 | 32 | 13 | 2 | 40.625% |
 | L8 | 32 | 14 | 2 | 43.75% |
 | L9 | 32 | 16 | 2 | 50% |
 
 - **Start** at L3. L0 disables parity and keeps retransmissions.
-- **Step up** after two consecutive higher recommendations based on at least 200 originals in the last 500 ms. If that window has fewer than 200 originals, try the last 5 seconds with the same minimum. Use the lower of the two recommendations.
-- **Step down** one available level after both the 500 ms and 5 s windows have recommended less protection for 5 seconds. The longer window needs at least 200 originals.
+- **Step up** after two consecutive higher recommendations based on at least 200 originals in the last 500 ms. If that window has fewer than 200 originals, try the last 10 seconds with the same minimum. Use the lower of the two recommendations.
+- **Step down** one available level after both windows recommend less protection for 15 seconds and the 10-second loss rate stays within 80% of the next level’s limit. On a lossless path, step down every 5 seconds with at least 200 originals in that interval.
 
 See [DirectFec.cpp](src/DirectFec.cpp).
 
